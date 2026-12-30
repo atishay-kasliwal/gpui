@@ -324,10 +324,12 @@ impl KeyBindingContextPredicate {
             Self::Descendant(parent, child) => {
                 for i in 0..contexts.len() - 1 {
                     // [Workspace >  Pane], [Editor]
-                    if parent.eval_inner(&contexts[..=i], all_contexts) {
-                        if !child.eval_inner(&contexts[i + 1..], &contexts[i + 1..]) {
-                            return false;
-                        }
+                    //
+                    // A negated child can fail below one matching parent and still
+                    // match below a deeper one, so try every split.
+                    if parent.eval_inner(&contexts[..=i], all_contexts)
+                        && child.eval_inner(&contexts[i + 1..], &contexts[i + 1..])
+                    {
                         return true;
                     }
                 }
@@ -710,6 +712,26 @@ mod tests {
             let b = KeyBindingContextPredicate::parse(b).unwrap();
             assert_eq!(a.is_superset(&b), result, "({a:?}).is_superset({b:?})");
         }
+    }
+
+    #[test]
+    fn test_child_operator_tries_every_matching_parent() {
+        let contexts = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| KeyContext::try_from(*name).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let predicate = KeyBindingContextPredicate::parse("Pane > !Modal").unwrap();
+
+        assert!(predicate.eval(&contexts(&["Pane", "Editor"])));
+        assert!(!predicate.eval(&contexts(&["Pane", "Modal", "Editor"])));
+        assert!(!predicate.eval(&contexts(&["Pane", "Pane", "Modal", "Editor"])));
+
+        // The outer pane has a modal below it, but the inner one doesn't.
+        let nested = contexts(&["Pane", "Modal", "Pane", "Editor"]);
+        assert!(predicate.eval(&nested));
+        assert_eq!(predicate.depth_of(&nested), Some(4));
     }
 
     #[test]
